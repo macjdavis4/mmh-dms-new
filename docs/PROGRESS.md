@@ -284,4 +284,4 @@ A unit can be sold, come back and be sold again any number of times. It stays on
 
 - **Office-only access**: Cloudflare blocks everyone except the office/VPN address (except `/readyz` and `/healthz`). See *Network-only access* in `docs/MANUAL_STEPS.md`.
 - **Several roles per person**: any mix of sales, service and parts; admin and read-only stand alone. The database and the admin Users API enforce it. Follow-up release: make `roles` NOT EMPTY and drop the old `role` column.
-- **Security updates (December 2026)**: Django 5.2.20 (still the 5.2 LTS), Django REST Framework 3.18.3, Pillow 13.0.0, pypdf 6.21.4, certifi 2026.11.20 and react-router 8.5.5, fixing every vulnerability pip-audit, npm audit and Trivy reported. No code or migration changes.
+- **Security updates (December 2026)**: Django 5.2.20 (still the 5.2 LTS), Django REST Framework 3.18.3, Pillow 13.0.0, pypdf 6.21.4, certifi 2026.11.20, react-router 8.5.5, and in the Caddy image golang.org/x/net 0.64.0, klauspost/compress 1.20.5 and current Alpine packages, fixing every vulnerability pip-audit, npm audit and Trivy reported. No code or migration changes.
