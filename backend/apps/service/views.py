@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from django.contrib.auth import get_user_model
@@ -8,19 +9,21 @@ from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasRole
 from apps.accounts.roles import Role, has_any_role
 from apps.core.api import RequiresFlag, SoftDeleteViewSetMixin
+from apps.core.models import SoftDeleteModel
 from apps.core.pdf import pdf_response
 from apps.units.models import OwnershipRecord
 
-from . import maintenance, services
-from .models import LaborLine, MaintenancePlan, WorkOrder
+from . import billing, maintenance, services
+from .models import LaborLine, MaintenancePlan, QuickBooksSettings, WorkOrder
 from .pdf import work_order_pdf
 from .serializers import (
     LaborCreateSerializer,
@@ -38,6 +41,68 @@ CanEditWorkOrders = HasRole(
     Role.ADMIN, Role.SERVICE, read_roles=(Role.SALES, Role.PARTS, Role.READ_ONLY)
 )
 CanRemoveWorkOrders = HasRole(Role.ADMIN)
+# The final invoice and its QuickBooks file: the office (admin, sales, parts).
+# Mechanics and read-only can see what it says. Only an admin can void one.
+INVOICING_FLAG = RequiresFlag("work-order-invoicing")
+CanInvoice = HasRole(Role.ADMIN, Role.SALES, Role.PARTS, read_roles=(Role.SERVICE, Role.READ_ONLY))
+CanVoidInvoices = HasRole(Role.ADMIN)
+CanEditQuickBooks = HasRole(Role.ADMIN, read_roles=(Role.SALES, Role.PARTS))
+
+
+class FinalInvoiceSerializer(serializers.Serializer[Any]):
+    tax_exempt = serializers.BooleanField(required=False, default=False)
+    invoice_date = serializers.DateField(required=False, allow_null=True)
+
+
+class VoidSerializer(serializers.Serializer[Any]):
+    reason = serializers.CharField(max_length=200)
+
+
+class QuickBooksSettingsSerializer(serializers.ModelSerializer[QuickBooksSettings]):
+    class Meta:
+        model = QuickBooksSettings
+        fields = [
+            "labor_rate",
+            "ar_account",
+            "labor_item",
+            "labor_account",
+            "parts_item",
+            "parts_account",
+            "item_per_part",
+            "tax_item",
+            "tax_account",
+            "tax_agency",
+            "tax_rate",
+            "tax_parts",
+            "tax_labor",
+            "terms",
+            "qb_class",
+            "updated_at",
+        ]
+        read_only_fields = ["updated_at"]
+        extra_kwargs = {
+            "labor_rate": {"min_value": Decimal("0")},
+            "tax_rate": {"min_value": Decimal("0"), "max_value": Decimal("99.999")},
+        }
+
+
+class QuickBooksSettingsView(APIView):
+    """The names QuickBooks knows our accounts and items by (admin edits)."""
+
+    def get_permissions(self) -> list[BasePermission]:
+        return [INVOICING_FLAG(), CanEditQuickBooks()]
+
+    def get(self, request: Request) -> Response:
+        return Response(QuickBooksSettingsSerializer(QuickBooksSettings.load()).data)
+
+    def patch(self, request: Request) -> Response:
+        data = QuickBooksSettingsSerializer(
+            QuickBooksSettings.load(), data=request.data, partial=True
+        )
+        data.is_valid(raise_exception=True)
+        data.save()
+        return Response(data.data)
+
 
 SCOPES = {
     "open": Q(status__in=WorkOrder.OPEN_STATUSES),
@@ -60,10 +125,55 @@ class WorkOrderViewSet(SoftDeleteViewSetMixin, viewsets.ModelViewSet[WorkOrder])
     def get_permissions(self) -> list[BasePermission]:
         if self.action in ("destroy", "restore"):
             return [FLAG(), CanRemoveWorkOrders()]
+        if self.action in ("final_invoice", "final_invoice_file"):
+            return [FLAG(), INVOICING_FLAG(), CanInvoice()]
+        if self.action == "void_final_invoice":
+            return [FLAG(), INVOICING_FLAG(), CanVoidInvoices()]
         return [FLAG(), CanEditWorkOrders()]
 
     def get_serializer_class(self) -> Any:
         return WorkOrderListSerializer if self.action == "list" else WorkOrderSerializer
+
+    @action(detail=True, methods=["get", "post"], url_path="final-invoice")
+    def final_invoice(self, request: Request, pk: str | None = None) -> Response:
+        """GET: what the final invoice would say (or does say), and anything
+        stopping it. POST: make it; the job's parts leave stock."""
+        work_order = self.get_object()
+        if request.method == "POST":
+            data = FinalInvoiceSerializer(data=request.data)
+            data.is_valid(raise_exception=True)
+            v = data.validated_data
+            billing.finalize(
+                work_order, tax_exempt=v["tax_exempt"], invoice_date=v.get("invoice_date")
+            )
+            return Response(billing.as_data(work_order), status=status.HTTP_201_CREATED)
+        exempt = request.query_params.get("tax_exempt") in ("1", "true")
+        return Response(billing.as_data(work_order, tax_exempt=exempt))
+
+    @action(detail=True, methods=["get"], url_path="final-invoice/iif")
+    def final_invoice_file(self, request: Request, pk: str | None = None) -> HttpResponse:
+        """The QuickBooks Desktop import file (the same file every time)."""
+        work_order = self.get_object()
+        invoice = billing.current(work_order)
+        if invoice is None or not invoice.iif:
+            raise NotFound("There's no QuickBooks file for this work order.")
+        response = HttpResponse(billing.iif_bytes(invoice), content_type="application/octet-stream")
+        response["Content-Disposition"] = f'attachment; filename="{invoice.invoice_number}.iif"'
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @action(detail=True, methods=["post"], url_path="final-invoice/void")
+    def void_final_invoice(self, request: Request, pk: str | None = None) -> Response:
+        """Admin: undo the final invoice (parts are held for the job again)."""
+        work_order = self.get_object()
+        invoice = billing.current(work_order)
+        if invoice is None:
+            raise NotFound("This work order hasn't been invoiced.")
+        data = VoidSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        billing.void(invoice, data.validated_data["reason"])
+        return Response(billing.as_data(work_order))
 
     def get_queryset(self) -> QuerySet[WorkOrder]:
         qs = (
@@ -221,7 +331,13 @@ class LaborViewSet(
             services.check_mechanic(mechanic)
         if serializer.instance.work_order.status == WorkOrder.Status.CANCELLED:
             raise serializers.ValidationError({"work_order": ["This work order is cancelled."]})
+        services.check_not_invoiced(serializer.instance.work_order)
         serializer.save()
+
+    def perform_destroy(self, instance: SoftDeleteModel) -> None:
+        assert isinstance(instance, LaborLine)
+        services.check_not_invoiced(instance.work_order)
+        super().perform_destroy(instance)
 
 
 def _owners(unit_ids: set[Any]) -> dict[Any, str]:

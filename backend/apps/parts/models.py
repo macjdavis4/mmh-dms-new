@@ -322,6 +322,51 @@ class StockMovement(AuditedModel):
         return f"{self.get_kind_display()} {self.quantity} x {self.part.part_number}"
 
 
+class PartHold(SoftDeleteModel):
+    """Parts put aside for a work order. They stay in stock (on hand doesn't
+    change) but aren't available to anyone else, and leave stock through the
+    ledger only when the work order's final invoice is made. Giving parts back
+    shrinks or removes the hold; the audit log keeps every change."""
+
+    part = models.ForeignKey(Part, on_delete=models.PROTECT, related_name="holds")
+    work_order = models.ForeignKey(
+        "service.WorkOrder", on_delete=models.PROTECT, related_name="part_holds"
+    )
+    quantity = models.DecimalField(max_digits=10, decimal_places=2)
+    # List price and our cost when the part was put on the job.
+    unit_price = models.DecimalField(**MONEY, validators=[MinValueValidator(Decimal("0"))])  # type: ignore[arg-type]
+    unit_cost = models.DecimalField(**MONEY, validators=[MinValueValidator(Decimal("0"))])  # type: ignore[arg-type]
+    note = models.CharField(max_length=200, blank=True, default="")
+    # The supplier invoice line it was received on for this job, if any.
+    invoice_line = models.ForeignKey(
+        "InvoiceLine", null=True, blank=True, on_delete=models.PROTECT, related_name="holds"
+    )
+    # Set when the final invoice takes it out of stock.
+    issued_movement = models.OneToOneField(
+        StockMovement, null=True, blank=True, on_delete=models.PROTECT, related_name="hold"
+    )
+
+    COST_FIELDS: ClassVar[tuple[str, ...]] = ("unit_cost",)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [
+            models.CheckConstraint(condition=Q(quantity__gt=0), name="hold_quantity_positive"),
+            models.CheckConstraint(
+                condition=(Q(unit_cost__isnull=True) | Q(unit_cost__gte=0))
+                & (Q(unit_price__isnull=True) | Q(unit_price__gte=0)),
+                name="hold_money_not_negative",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["part"], name="hold_part_idx"),
+            models.Index(fields=["work_order"], name="hold_work_order_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.quantity} x {self.part.part_number} held for {self.work_order.number}"
+
+
 class PartStock(models.Model):
     """How many of a part we have, kept in step with the ledger in the same
     transaction as each movement. The nightly check recomputes it from the
@@ -458,6 +503,16 @@ class InvoiceLine(SoftDeleteModel):
     not_stocked = models.BooleanField(default=False)
     # Why the reader wasn't sure (quantity x price doesn't match, part unknown...).
     check_reason = models.CharField(max_length=200, blank=True, default="")
+    # Optional: the job these parts were ordered for. Received parts still go
+    # into stock, held for that work order until its final invoice.
+    work_order = models.ForeignKey(
+        "service.WorkOrder",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="invoice_lines",
+        db_index=False,  # a later migration can add one concurrently
+    )
     # The rest won't come (supplier cancelled the backorder).
     closed_at = models.DateTimeField(null=True, blank=True)
     closed_reason = models.CharField(max_length=200, blank=True, default="")

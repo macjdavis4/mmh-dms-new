@@ -38,6 +38,12 @@ def work_order(db: Any) -> WorkOrder:
     return WorkOrder.objects.create(unit=unit, complaint="250-hour service")
 
 
+@pytest.fixture
+def take_at_once(db: Any) -> None:
+    """The old way (flag off): parts leave stock as soon as they go on a job."""
+    FeatureFlag.objects.update_or_create(key="work-order-invoicing", defaults={"enabled": False})
+
+
 def post(client: APIClient, path: str, body: dict[str, Any]) -> Any:
     return client.post(f"{MOVES}/{path}", body, format="json")
 
@@ -75,7 +81,9 @@ def test_count_receive_and_history(client_for: Any, part: Part) -> None:
 
 
 @pytest.mark.django_db
-def test_never_below_zero(client_for: Any, part: Part, work_order: WorkOrder) -> None:
+def test_never_below_zero(
+    client_for: Any, part: Part, work_order: WorkOrder, take_at_once: None
+) -> None:
     parts = client_for("parts")
     post(parts, "count", {"part": str(part.pk), "counted": "2"})
     res = post(
@@ -91,7 +99,9 @@ def test_never_below_zero(client_for: Any, part: Part, work_order: WorkOrder) ->
 
 
 @pytest.mark.django_db
-def test_parts_on_a_work_order(client_for: Any, part: Part, work_order: WorkOrder) -> None:
+def test_parts_on_a_work_order(
+    client_for: Any, part: Part, work_order: WorkOrder, take_at_once: None
+) -> None:
     stock.count(part, Decimal("10"))
     mechanic = client_for("service")
     body = {"part": str(part.pk), "work_order": str(work_order.pk)}
@@ -119,6 +129,7 @@ def test_parts_on_a_work_order(client_for: Any, part: Part, work_order: WorkOrde
             "quantity": "2.00",
             "unit_price": "18.50",
             "amount": "37.00",
+            "held": "0.00",
         }
     ]
     assert on_hand(mechanic, part) == "8.00"

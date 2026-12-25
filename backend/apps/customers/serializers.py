@@ -174,9 +174,8 @@ class CustomerSerializer(serializers.ModelSerializer[Customer]):
             elif not attrs.get("name", instance.name if instance else ""):
                 raise serializers.ValidationError({"last_name": "Enter their first and last name."})
         else:
-            if "name" in attrs or instance is None:
-                if not attrs.get("name", ""):
-                    raise serializers.ValidationError({"name": "Enter the business name."})
+            if ("name" in attrs or instance is None) and not attrs.get("name", ""):
+                raise serializers.ValidationError({"name": "Enter the business name."})
             # Individuals' name fields don't apply to a business.
             if "kind" in attrs or instance is None:
                 attrs["first_name"] = ""

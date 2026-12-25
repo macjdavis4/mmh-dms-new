@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from django.db.models import Count, DecimalField, F, Q, QuerySet, Value
+from django.db.models import Count, DecimalField, F, OuterRef, Q, QuerySet, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -16,7 +16,7 @@ from apps.accounts.roles import Role
 from apps.core.api import RequiresFlag, SoftDeleteViewSetMixin, flag_enabled
 
 from . import services, stock
-from .models import Bin, Part, StockCheck, StockMovement, normalize_number
+from .models import Bin, Part, PartHold, StockCheck, StockMovement, normalize_number
 from .serializers import (
     BinSerializer,
     CountSerializer,
@@ -28,6 +28,7 @@ from .serializers import (
     StockMovementSerializer,
     WorkOrderPartSerializer,
     can_see_cost,
+    used_parts_data,
 )
 
 FLAG = RequiresFlag("parts")
@@ -51,6 +52,19 @@ CanCheckStock = HasRole(
 
 ON_HAND = Coalesce(
     F("stock__on_hand"), Value(0), output_field=DecimalField(max_digits=12, decimal_places=2)
+)
+# Put aside for work orders, still on the shelf (see stock.hold).
+HELD = Coalesce(
+    Subquery(
+        PartHold.objects.filter(
+            part=OuterRef("pk"), deleted_at__isnull=True, issued_movement__isnull=True
+        )
+        .values("part")
+        .annotate(total=Sum("quantity"))
+        .values("total")[:1]
+    ),
+    Value(0),
+    output_field=DecimalField(max_digits=12, decimal_places=2),
 )
 
 ORDERINGS = {
@@ -99,7 +113,7 @@ class PartViewSet(SoftDeleteViewSetMixin, viewsets.ModelViewSet[Part]):
         qs = (
             self.base_queryset()
             .select_related("bin", "superseded_by")
-            .annotate(stock_on_hand=ON_HAND)
+            .annotate(stock_on_hand=ON_HAND, stock_held=HELD)
         )
         if self.action == "low_stock":
             return qs.filter(
@@ -129,7 +143,7 @@ class PartViewSet(SoftDeleteViewSetMixin, viewsets.ModelViewSet[Part]):
         fresh = (
             self.base_queryset()
             .select_related("bin", "superseded_by")
-            .annotate(stock_on_hand=ON_HAND)
+            .annotate(stock_on_hand=ON_HAND, stock_held=HELD)
             .get(pk=part.pk)
         )
         return Response(PartSerializer(fresh, context=self.get_serializer_context()).data, code)
@@ -293,15 +307,29 @@ class StockMovementViewSet(mixins.ListModelMixin, viewsets.GenericViewSet[StockM
         data = WorkOrderPartSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
-        return self._created(stock.issue(v["part"], v["work_order"], v["quantity"], note=v["note"]))
+        result = stock.add_to_work_order(v["part"], v["work_order"], v["quantity"], note=v["note"])
+        if isinstance(result, StockMovement):
+            return self._created(result)
+        return self._work_order_parts(v["work_order"])
 
     @action(detail=False, methods=["post"], url_path="return")
     def give_back(self, request: Request) -> Response:
         data = WorkOrderPartSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
-        movement = stock.return_to_stock(v["part"], v["work_order"], v["quantity"], note=v["note"])
-        return self._created(movement)
+        movement = stock.remove_from_work_order(
+            v["part"], v["work_order"], v["quantity"], note=v["note"]
+        )
+        if movement is not None:
+            return self._created(movement)
+        return self._work_order_parts(v["work_order"])
+
+    def _work_order_parts(self, work_order: Any) -> Response:
+        """Held (not a ledger line): answer with the job's parts as they are now."""
+        return Response(
+            {"held": True, "parts_used": used_parts_data(work_order)},
+            status=status.HTTP_201_CREATED,
+        )
 
     @action(detail=True, methods=["post"])
     def reverse(self, request: Request, pk: str | None = None) -> Response:

@@ -3,6 +3,8 @@ how long on it. Parts used arrive with the parts stock ledger (Phase 10)."""
 
 from __future__ import annotations
 
+import uuid
+from decimal import Decimal
 from typing import ClassVar
 
 from django.conf import settings
@@ -11,7 +13,7 @@ from django.db import connection, models
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.core.models import SoftDeleteModel
+from apps.core.models import AuditedModel, SoftDeleteModel
 from apps.customers.models import Customer
 from apps.units.models import HourMeterReading, Unit
 
@@ -189,3 +191,119 @@ class LaborLine(SoftDeleteModel):
 
     def __str__(self) -> str:
         return f"{self.hours} h on {self.work_date}"
+
+
+# --- Final invoice for QuickBooks ------------------------------------------------------------
+
+
+def default_tax_rate() -> Decimal:
+    return Decimal(str(settings.SALES_TAX_RATE))
+
+
+class QuickBooksSettings(AuditedModel):
+    """Singleton (id is always 1): the names QuickBooks Desktop knows our
+    accounts and items by, used to build the invoice import file. The defaults
+    are placeholders until they're matched to the real QuickBooks company file."""
+
+    SINGLETON_ID: ClassVar[uuid.UUID] = uuid.UUID(int=1)
+
+    labor_rate = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal("100.00"),
+        validators=[MinValueValidator(0)],
+    )
+    ar_account = models.CharField(max_length=100, default="Accounts Receivable")
+    labor_item = models.CharField(max_length=100, default="Labor")
+    labor_account = models.CharField(max_length=100, default="Service Income")
+    # One QuickBooks item for every part (the part number goes in the
+    # description), or each part's own number as its item name.
+    parts_item = models.CharField(max_length=100, default="Parts")
+    parts_account = models.CharField(max_length=100, default="Parts Income")
+    item_per_part = models.BooleanField(default=False)
+    tax_item = models.CharField(max_length=100, default="Maine Sales Tax")
+    tax_account = models.CharField(max_length=100, default="Sales Tax Payable")
+    tax_agency = models.CharField(max_length=100, default="Maine Revenue Services")
+    tax_rate = models.DecimalField(
+        max_digits=5, decimal_places=3, default=default_tax_rate, validators=[MinValueValidator(0)]
+    )
+    tax_parts = models.BooleanField(default=True)
+    tax_labor = models.BooleanField(default=False)
+    terms = models.CharField(max_length=60, blank=True, default="Net 30")
+    qb_class = models.CharField(max_length=100, blank=True, default="")
+
+    class Meta:
+        verbose_name = "QuickBooks settings"
+        verbose_name_plural = "QuickBooks settings"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(id=uuid.UUID(int=1)), name="quickbooks_settings_singleton"
+            ),
+            models.CheckConstraint(
+                condition=Q(labor_rate__gte=0) & Q(tax_rate__gte=0) & Q(tax_rate__lt=100),
+                name="quickbooks_settings_rates_sane",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return "QuickBooks settings"
+
+    @classmethod
+    def load(cls) -> QuickBooksSettings:
+        obj, _ = cls.objects.get_or_create(pk=cls.SINGLETON_ID)
+        return obj
+
+
+class WorkOrderInvoice(AuditedModel):
+    """The final invoice for a work order: the moment its parts leave stock,
+    and the QuickBooks import file for it. Amounts and lines are kept as they
+    were that day, so the same file can be downloaded again. Never deleted;
+    an admin can void it (parts go back to being held for the job)."""
+
+    work_order = models.ForeignKey(
+        WorkOrder, on_delete=models.PROTECT, related_name="final_invoices"
+    )
+    invoice_number = models.CharField(max_length=20)
+    invoice_date = models.DateField(default=timezone.localdate)
+    customer_name = models.CharField(max_length=200, blank=True, default="")
+    labor_hours = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("0"))
+    labor_rate = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    labor_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    parts_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    tax_exempt = models.BooleanField(default=False)
+    tax_rate = models.DecimalField(max_digits=5, decimal_places=3, default=Decimal("0"))
+    taxable_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    tax = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    total = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    # [{kind: labor|part, part_number, description, quantity, unit_price, amount, taxable}]
+    lines = models.JSONField(default=list, blank=True)
+    # The QuickBooks import file. Blank for our own stock (no customer to bill).
+    iif = models.TextField(blank=True, default="")
+    voided_at = models.DateTimeField(null=True, blank=True)
+    void_reason = models.CharField(max_length=200, blank=True, default="")
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["work_order"],
+                condition=Q(voided_at__isnull=True),
+                name="work_order_one_final_invoice",
+            ),
+            models.CheckConstraint(
+                condition=Q(voided_at__isnull=True) | ~Q(void_reason=""),
+                name="final_invoice_void_has_reason",
+            ),
+            models.CheckConstraint(
+                condition=Q(labor_hours__gte=0)
+                & Q(labor_amount__gte=0)
+                & Q(parts_amount__gte=0)
+                & Q(taxable_amount__gte=0)
+                & Q(tax__gte=0)
+                & Q(total__gte=0),
+                name="final_invoice_amounts_not_negative",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Final invoice {self.invoice_number}"
