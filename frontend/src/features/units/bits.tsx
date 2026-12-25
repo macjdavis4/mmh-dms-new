@@ -1,7 +1,7 @@
 import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
 
-import { ForkliftArt } from "@/components/brand/ForkliftArt";
+import { ForkliftIllustration } from "@/components/brand/ForkliftIllustration";
 import { Badge } from "@/components/ui/badge";
 import { type Condition, STOCK_STATUS_LABELS, type StockStatus, type UnitRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -25,8 +25,8 @@ export function UnitPhoto({
   const [failed, setFailed] = useState(false);
   if (!photoId || failed) {
     return (
-      <div className={cn("bg-muted text-muted-foreground/60 grid place-items-center", className)} role="img" aria-label={`${alt}: no photo yet`}>
-        <ForkliftArt className="w-3/5 max-w-48" />
+      <div className={cn("bg-muted grid place-items-center", className)} role="img" aria-label={`${alt}: no photo yet`}>
+        <ForkliftIllustration className="w-4/5 max-w-72" />
       </div>
     );
   }
