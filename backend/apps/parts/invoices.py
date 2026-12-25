@@ -340,6 +340,7 @@ def read_again(invoice: Invoice) -> Invoice:
 
 LINE_FIELDS = (
     "part",
+    "work_order",
     "part_number",
     "description",
     "quantity_shipped",
@@ -389,6 +390,7 @@ def save_invoice(
                 setattr(line, name, row[name])
         if line.not_stocked:
             line.part = None
+            line.work_order = None
         line.position = position
         if changed:
             line.check_reason = ""  # a person has looked at it
@@ -448,15 +450,24 @@ def receive(
     movements = []
     for line, qty in todo:
         assert line.part is not None
-        movements.append(
-            stock.receive(
-                line.part,
-                qty,
-                unit_cost=line.unit_cost,
-                reference=reference,
-                invoice_line=line,
-            )
+        movement = stock.receive(
+            line.part,
+            qty,
+            unit_cost=line.unit_cost,
+            reference=reference,
+            invoice_line=line,
         )
+        movements.append(movement)
+        if line.work_order_id is not None:
+            # Into stock, and put aside for the job until its final invoice.
+            stock.hold(
+                line.part,
+                line.work_order,
+                qty,
+                invoice_line=line,
+                unit_cost=movement.unit_cost,
+                note=f"Received on {reference}",
+            )
         if update_costs and line.unit_cost is not None and line.part.cost != line.unit_cost:
             part = Part.objects.select_for_update().get(pk=line.part_id)
             part.cost = line.unit_cost
@@ -523,3 +534,26 @@ def backorders() -> QuerySet[InvoiceLine]:
         .filter(received__lt=F("quantity_shipped") + F("quantity_backordered"))  # type: ignore[misc]
         .order_by("invoice__invoice_date", "invoice__created_at", "position")
     )
+
+
+@transaction.atomic
+def set_work_order(line: InvoiceLine, work_order: Any) -> InvoiceLine:
+    """Tie a line to a job (or untie it) for whatever arrives from now on.
+    Parts already received stay where they are: on the job, or in stock."""
+    line = InvoiceLine.objects.select_for_update().get(pk=line.pk)
+    if line.not_stocked:
+        raise ValidationError({"work_order": "This line isn't a stock item."})
+    line.work_order = work_order
+    line.save()
+    return line
+
+
+def check_work_order(work_order: Any) -> Any:
+    """A work order a line can be tied to: not cancelled and not invoiced."""
+    if work_order is None:
+        return None
+    if work_order.status == "cancelled":
+        raise ValidationError({"work_order": f"{work_order.number} is cancelled."})
+    if stock.is_invoiced(work_order):
+        raise ValidationError({"work_order": f"{work_order.number} has already been invoiced."})
+    return work_order

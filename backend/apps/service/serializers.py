@@ -120,6 +120,7 @@ class WorkOrderSerializer(WorkOrderListSerializer):
     created_by_name = serializers.SerializerMethodField()
     maintenance_plan_name = serializers.SerializerMethodField()
     parts_used = serializers.SerializerMethodField()
+    invoiced = serializers.SerializerMethodField()
 
     class Meta(WorkOrderListSerializer.Meta):
         fields = [
@@ -134,6 +135,7 @@ class WorkOrderSerializer(WorkOrderListSerializer):
             "hour_meter",
             "labor",
             "parts_used",
+            "invoiced",
             "maintenance_plan",
             "maintenance_plan_name",
             "is_deleted",
@@ -159,6 +161,7 @@ class WorkOrderSerializer(WorkOrderListSerializer):
             "hour_meter",
             "labor",
             "parts_used",
+            "invoiced",
             "is_deleted",
             "created_at",
             "created_by_name",
@@ -172,6 +175,10 @@ class WorkOrderSerializer(WorkOrderListSerializer):
         if not flag_enabled("parts", user) or not flag_enabled("parts-stock", user):
             return None
         return used_parts_data(obj)
+
+    def get_invoiced(self, obj: WorkOrder) -> bool:
+        """Has a final invoice (not voided): the job can't change any more."""
+        return bool(obj.final_invoices.filter(voided_at__isnull=True).exists())
 
     def get_labor(self, obj: WorkOrder) -> list[dict[str, Any]]:
         return LaborSerializer(obj.labor.select_related("mechanic"), many=True).data  # type: ignore[return-value]

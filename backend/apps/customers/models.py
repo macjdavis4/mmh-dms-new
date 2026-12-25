@@ -15,8 +15,14 @@ class Customer(SoftDeleteModel):
         BUSINESS = "business", "Business"
         INDIVIDUAL = "individual", "Individual"
 
+    # The name we file and search them under: the business name, or for an
+    # individual "First Last" (built from the two fields below).
     name = models.CharField(max_length=200)
     kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.BUSINESS)
+    # An individual's name as entered. Blank for businesses (their people are
+    # contacts) and for customers added before these fields existed.
+    first_name = models.CharField(max_length=80, blank=True, default="", db_default="")
+    last_name = models.CharField(max_length=80, blank=True, default="", db_default="")
     account_number = models.CharField(max_length=40, blank=True, default="")
     phone = models.CharField(max_length=40, blank=True, default="")
     email = models.EmailField(max_length=254, blank=True, default="")

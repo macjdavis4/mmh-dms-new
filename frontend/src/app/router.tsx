@@ -196,6 +196,10 @@ export const routes = [
             path: "audit",
             lazy: async () => ({ Component: (await import("@/features/admin/AuditLogPage")).AuditLogPage }),
           },
+          {
+            path: "quickbooks",
+            lazy: async () => ({ Component: (await import("@/features/admin/QuickBooksPage")).QuickBooksPage }),
+          },
         ],
       },
       { path: "*", element: <NotFoundPage /> },

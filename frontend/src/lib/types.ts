@@ -99,6 +99,8 @@ export interface AdminHealth {
   database: string;
   migrations: string;
   jobs: Record<string, number>;
+  /** The background worker (invoice reading, backups, nightly checks). */
+  worker: { last_seen: string | null; running: boolean; oldest_waiting: string | null };
   last_backup: { status: string; started_at: string; finished_at: string | null } | null;
   last_paper_backup: { status: string; started_at: string; finished_at: string | null } | null;
   version: string;
@@ -162,6 +164,9 @@ export interface Customer {
   id: string;
   name: string;
   kind: "business" | "individual";
+  /** An individual's name as entered (blank for businesses and older records). */
+  first_name: string;
+  last_name: string;
   account_number: string;
   phone: string;
   email: string;
@@ -575,6 +580,8 @@ export interface WorkOrder extends WorkOrderRow {
   labor: LaborLine[];
   /** Null when parts stock is switched off. */
   parts_used: UsedPart[] | null;
+  /** Has a final invoice: nothing on the job can change until it's voided. */
+  invoiced: boolean;
   maintenance_plan: string | null;
   maintenance_plan_name: string;
   is_deleted: boolean;
@@ -786,6 +793,10 @@ export interface PartRow {
   superseded_by_summary: PartSummary | null;
   /** From the stock ledger; "0.00" for a part never counted. */
   on_hand: string | null;
+  /** Held for work orders (still on the shelf). */
+  held: string | null;
+  /** On hand less held: what's free to use. */
+  available: string | null;
   /** At or below the reorder point. */
   low: boolean;
   is_deleted: boolean;
@@ -851,6 +862,8 @@ export interface UsedPart {
   quantity: string;
   unit_price: string | null;
   amount: string | null;
+  /** Of the quantity, how many are still on the shelf, held for the job. */
+  held: string;
 }
 
 export type InvoiceStatus = "reading" | "review" | "partial" | "received" | "cancelled";
@@ -888,6 +901,9 @@ export interface InvoiceLine {
   unit_cost: string | null;
   amount: string | null;
   not_stocked: boolean;
+  /** Optional: the job these parts were ordered for (they're held for it when received). */
+  work_order: string | null;
+  work_order_number: string | null;
   check_reason: string;
   received: string;
   outstanding: string;

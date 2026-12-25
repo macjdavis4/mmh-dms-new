@@ -47,6 +47,15 @@ fi
 log "rolling the worker to the new image"
 export WORKER_IMAGE=$IMAGE
 compose up -d --no-deps --force-recreate worker
+# The worker reads invoices and runs the backups. Docker restarts it if it
+# crashes, so check it's still up after it has had time to start, and show
+# its log in the deploy output if not. The new web version stays live.
+WORKER_FAILED=0
+if ! worker_running; then
+  WORKER_FAILED=1
+  log "WARNING: the background worker isn't staying up; its last log lines:"
+  compose logs --no-color --tail 60 worker || true
+fi
 
 if [ -n "$ACTIVE" ]; then
   log "stopping app-$ACTIVE (kept for fast rollback)"
@@ -60,3 +69,7 @@ save_state
 ln -sfn "$RELEASE_DIR" "$MMH_HOME/current"
 docker image prune -af --filter "until=720h" >/dev/null 2>&1 || true
 log "deploy of $TAG complete"
+if [ "$WORKER_FAILED" = 1 ]; then
+  log "FAILED: the web app is live, but the background worker keeps stopping (see above)"
+  exit 1
+fi

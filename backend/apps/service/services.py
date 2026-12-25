@@ -90,6 +90,10 @@ def change_status(work_order: WorkOrder, new_status: str, *, reason: str = "") -
                 f"can't be marked {S(new_status).label.lower()}."
             }
         )
+    if parts_stock.is_invoiced(locked):
+        raise ValidationError(
+            {"status": f"{locked.number} has been invoiced. Void the final invoice first."}
+        )
     if new_status == S.CANCELLED and parts_stock.parts_used(locked):
         raise ValidationError(
             {"status": "Parts are on this work order. Return them to stock before cancelling."}
@@ -124,12 +128,21 @@ def check_mechanic(user: Any) -> None:
         raise ValidationError({"mechanic": "Pick an active service or admin user."})
 
 
+def check_not_invoiced(work_order: WorkOrder) -> None:
+    """Once invoiced, the hours and parts are on the customer's bill."""
+    if parts_stock.is_invoiced(work_order):
+        raise ValidationError(
+            {"work_order": f"{work_order.number} has been invoiced. Void the final invoice first."}
+        )
+
+
 @transaction.atomic
 def add_labor(
     work_order: WorkOrder, *, mechanic: Any, work_date: date, hours: Decimal, description: str = ""
 ) -> LaborLine:
     if work_order.status == S.CANCELLED:
         raise ValidationError({"work_order": "This work order is cancelled."})
+    check_not_invoiced(work_order)
     check_mechanic(mechanic)
     if work_date > timezone.localdate():
         raise ValidationError({"work_date": "Labor can't be logged for a future date."})

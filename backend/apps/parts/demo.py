@@ -298,7 +298,11 @@ USED = [
     ("HHKHFV30K00057", "Mast chatters", "BL-634", "12"),
     ("FGA25-70988", "Hydraulic leak", "AW32-5G", "1"),
     ("HHKHHL03P00052", "Prep for delivery", "LED-BLUE-SPOT", "1"),
+    # Completed and ready for its final invoice.
+    ("HHKHHN04L0094", "250-hour service", "31N4-01050", "1"),
 ]
+# The air filters on backorder were ordered for this job.
+BACKORDER_FOR = ("HHKHFV30K00057", "Mast chatters")
 
 
 def load_demo_stock() -> None:
@@ -307,7 +311,7 @@ def load_demo_stock() -> None:
     from apps.service.models import WorkOrder
 
     from . import stock
-    from .models import StockMovement
+    from .models import PartHold, StockMovement
 
     for number, counted in OPENING.items():
         part = Part.objects.filter(part_number=number).first()
@@ -321,12 +325,21 @@ def load_demo_stock() -> None:
             if used_number != number:
                 continue
             work_order = WorkOrder.objects.filter(
-                unit__serial_number=serial,
-                complaint__startswith=complaint,
-                status__in=WorkOrder.OPEN_STATUSES,
+                unit__serial_number=serial, complaint__startswith=complaint
             ).first()
-            if work_order is not None:
-                stock.issue(part, work_order, Decimal(used_qty))
+            if work_order is None or work_order.status == WorkOrder.Status.CANCELLED:
+                continue
+            if work_order.is_open:
+                stock.add_to_work_order(part, work_order, Decimal(used_qty))
+            elif stock.invoicing_on():
+                # Parts on a job that's already done (demo only): held for its final invoice.
+                PartHold.objects.create(
+                    part=part,
+                    work_order=work_order,
+                    quantity=Decimal(used_qty),
+                    unit_price=part.list_price,
+                    unit_cost=part.cost,
+                )
 
 
 # A second invoice that has been partly received: two air filters are on backorder.
@@ -370,3 +383,13 @@ def load_demo_invoices() -> None:
                 if line.part_id is not None
             ]
             invoices.receive(invoice, rows)
+        if number == PARTIAL_INVOICE:
+            from apps.service.models import WorkOrder
+
+            serial, complaint = BACKORDER_FOR
+            work_order = WorkOrder.objects.filter(
+                unit__serial_number=serial, complaint__startswith=complaint
+            ).first()
+            waiting = invoice.lines.filter(quantity_backordered__gt=0).first()
+            if work_order is not None and waiting is not None:
+                invoices.set_work_order(waiting, work_order)

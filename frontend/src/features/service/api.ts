@@ -11,7 +11,84 @@ export const woKeys = {
   all: ["work-orders"] as const,
   list: (params: string) => ["work-orders", "list", params] as const,
   detail: (id: string) => ["work-orders", "detail", id] as const,
+  finalInvoice: (id: string) => ["work-orders", "final-invoice", id] as const,
 };
+
+// --- Final invoice (QuickBooks) ----------------------------------------------------------
+
+/** Make the final invoice and download the QuickBooks file (the office). */
+export const canInvoice = (roles: readonly Role[]) => hasAnyRole(roles, ["admin", "sales", "parts"]);
+/** Undo a final invoice. */
+export const canVoidInvoice = (roles: readonly Role[]) => hasAnyRole(roles, ["admin"]);
+
+export interface InvoiceLineAmount {
+  kind: "labor" | "part";
+  description: string;
+  quantity: string;
+  unit_price: string;
+  amount: string;
+  taxable: boolean;
+}
+
+export interface InvoiceAmounts {
+  labor_hours: string;
+  labor_rate: string;
+  labor_amount: string;
+  parts_amount: string;
+  tax_exempt: boolean;
+  tax_rate: string;
+  tax: string;
+  total: string;
+  lines: InvoiceLineAmount[];
+}
+
+export interface FinalInvoiceState {
+  invoiced: boolean;
+  /** Our own stock: no customer to bill, so no QuickBooks file. */
+  internal: boolean;
+  ready: boolean;
+  problems: string[];
+  waiting: { invoice: string; invoice_id: string; part_number: string; description: string; outstanding: string }[];
+  invoice:
+    | (InvoiceAmounts & {
+        id: string;
+        invoice_number: string;
+        invoice_date: string;
+        customer_name: string;
+        has_file: boolean;
+        created_at: string;
+        created_by: string;
+      })
+    | null;
+  draft: (InvoiceAmounts & { taxable_amount: string }) | null;
+}
+
+export function useFinalInvoice(id: string, taxExempt: boolean, enabled = true) {
+  return useQuery({
+    queryKey: [...woKeys.finalInvoice(id), taxExempt],
+    queryFn: () => api<FinalInvoiceState>(`/api/v1/work-orders/${id}/final-invoice${taxExempt ? "?tax_exempt=1" : ""}`),
+    enabled,
+  });
+}
+
+function useInvoiceMutation<T>(id: string, path: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: T) => api<FinalInvoiceState>(`/api/v1/work-orders/${id}/${path}`, { method: "POST", body }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: woKeys.finalInvoice(id) });
+      void qc.invalidateQueries({ queryKey: woKeys.detail(id) });
+      void qc.invalidateQueries({ queryKey: ["parts"] });
+      void qc.invalidateQueries({ queryKey: ["stock"] });
+    },
+  });
+}
+
+export const useMakeFinalInvoice = (id: string) =>
+  useInvoiceMutation<{ tax_exempt: boolean; invoice_date: string }>(id, "final-invoice");
+export const useVoidFinalInvoice = (id: string) => useInvoiceMutation<{ reason: string }>(id, "final-invoice/void");
+
+export const finalInvoiceFileUrl = (id: string) => `/api/v1/work-orders/${id}/final-invoice/iif`;
 
 // Mirrors apps/service/views.py (the server enforces it).
 export const canEditWorkOrders = (roles: readonly Role[]) => hasAnyRole(roles, ["admin", "service"]);

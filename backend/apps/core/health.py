@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from typing import Any
 
 from django.conf import settings
 from django.db import connection
@@ -93,3 +94,24 @@ def readyz(request: HttpRequest) -> JsonResponse:
         },
         status=200 if ok else 503,
     )
+
+
+# A running Procrastinate worker updates its heartbeat every few seconds.
+WORKER_STALE_AFTER_SECONDS = 120
+
+
+def worker_status(cur: Any) -> dict[str, Any]:
+    """Is a background worker running, and is anything waiting too long?
+    Invoice reading, backups and the nightly checks all need it."""
+    cur.execute("SELECT max(last_heartbeat), now() FROM procrastinate_workers")
+    last_seen, now = cur.fetchone()
+    running = last_seen is not None and (now - last_seen).total_seconds() < (
+        WORKER_STALE_AFTER_SECONDS
+    )
+    cur.execute(
+        "SELECT min(e.at) FROM procrastinate_jobs j "
+        "JOIN procrastinate_events e ON e.job_id = j.id AND e.type = 'deferred' "
+        "WHERE j.status = 'todo' AND (j.scheduled_at IS NULL OR j.scheduled_at <= now())"
+    )
+    (oldest,) = cur.fetchone()
+    return {"last_seen": last_seen, "running": running, "oldest_waiting": oldest}

@@ -96,7 +96,7 @@ test.describe("as a mechanic (service)", () => {
 
     await page.goto(`/service/${wo.id}`);
     const section = page.locator("#parts-used");
-    await expect(section.getByText("Nothing taken from stock yet.")).toBeVisible();
+    await expect(section.getByText("No parts yet.")).toBeVisible();
     await section.getByRole("button", { name: "Add part" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox").fill(part.number);
@@ -104,25 +104,28 @@ test.describe("as a mechanic (service)", () => {
     await dialog.getByRole("option", { name: new RegExp(part.number) }).click();
     await dialog.getByLabel("How many").fill("5");
     await dialog.getByRole("button", { name: "Add part" }).click();
-    await expect(dialog.getByText(`Only 4 of ${part.number} on hand`)).toBeVisible();
+    await expect(dialog.getByText(`Only 4 of ${part.number} available`)).toBeVisible();
     await dialog.getByLabel("How many").fill("2");
     await dialog.getByRole("button", { name: "Add part" }).click();
-    await expect(page.getByText(`${part.number} added. 2 left on the shelf.`)).toBeVisible();
+    // Held for the job: still on the shelf until the final invoice.
+    await expect(page.getByText(`${part.number} held for ${wo.number}.`)).toBeVisible();
 
     const used = page.getByRole("list", { name: "Parts used" });
     await expect(used).toContainText("× 2");
     await expect(used).toContainText("$50.00");
+    await expect(used).toContainText("Held for this job");
 
     await used.getByRole("button", { name: `Return ${part.number} to stock` }).click();
     await dialog.getByLabel("How many go back").fill("1");
     await dialog.getByRole("button", { name: "Return to stock" }).click();
-    await expect(page.getByText("1 back on the shelf.")).toBeVisible();
+    await expect(page.getByText(`1 of ${part.number} back on the shelf.`)).toBeVisible();
     await expect(used).toContainText("× 1");
     await expect(used).toContainText("$25.00");
 
-    // The part's history shows the job.
+    // The part still has all 4 on hand, 1 held for the job.
     await used.getByRole("link", { name: part.number }).click();
-    await expect(page.getByRole("list", { name: "Stock history" })).toContainText(wo.number);
+    await expect(page.locator("#stock")).toContainText("1 held for work orders");
+    await expect(page.locator("#stock")).toContainText("3 available");
     // Mechanics can't receive or count.
     await expect(page.locator("#stock").getByRole("button", { name: "Receive" })).toHaveCount(0);
   });

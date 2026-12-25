@@ -91,6 +91,8 @@ LIST_FIELDS = [
     "superseded_by",
     "superseded_by_summary",
     "on_hand",
+    "held",
+    "available",
     "low",
     "is_deleted",
 ]
@@ -102,7 +104,18 @@ class StockFields(serializers.Serializer[Any]):
     on_hand = serializers.DecimalField(
         source="stock_on_hand", max_digits=12, decimal_places=2, read_only=True, default=None
     )
+    # Held for work orders (still on the shelf), and what's left for anyone else.
+    held = serializers.DecimalField(
+        source="stock_held", max_digits=12, decimal_places=2, read_only=True, default=None
+    )
+    available = serializers.SerializerMethodField()
     low = serializers.SerializerMethodField()
+
+    def get_available(self, obj: Part) -> str | None:
+        on_hand = getattr(obj, "stock_on_hand", None)
+        if on_hand is None:
+            return None
+        return f"{on_hand - (getattr(obj, 'stock_held', None) or 0):.2f}"
 
     def get_low(self, obj: Part) -> bool:
         on_hand = getattr(obj, "stock_on_hand", None)
@@ -169,6 +182,8 @@ class PartSerializer(CostVisibilityMixin, StockFields, serializers.ModelSerializ
             "supersedes",
             "cross_references",
             "on_hand",
+            "held",
+            "available",
             "low",
             "is_deleted",
             "created_at",
@@ -274,6 +289,7 @@ class StockMovementSerializer(serializers.ModelSerializer[StockMovement]):
         return (
             obj.kind != StockMovement.Kind.REVERSAL
             and not hasattr(obj, "reversed_by")
+            and not hasattr(obj, "hold")  # final invoice: void the invoice instead
             and (obj.work_order is None or obj.work_order.is_open)
         )
 
@@ -327,6 +343,7 @@ def used_parts_data(work_order: Any) -> list[dict[str, Any]]:
             "quantity": str(row.quantity),
             "unit_price": None if row.unit_price is None else str(row.unit_price),
             "amount": None if row.amount is None else str(row.amount),
+            "held": f"{row.held:.2f}",
         }
         for row in stock.parts_used(work_order)
     ]

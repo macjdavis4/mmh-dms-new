@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { woKeys } from "@/features/service/api";
 import { api, type Paginated } from "@/lib/api";
 import { hasAnyRole } from "@/lib/roles";
-import type { PartRow, Role, StockCheck, StockMovement } from "@/lib/types";
+import type { PartRow, Role, StockCheck, StockMovement, UsedPart } from "@/lib/types";
 
 import { partKeys } from "./api";
 
@@ -56,21 +56,33 @@ export type StockAction =
   | { kind: "issue" | "return"; part: string; work_order: string; quantity: string; note?: string }
   | { kind: "reverse"; id: string; note?: string };
 
+/** Parts put on (or taken off) a job that are held, not ledger lines. */
+export interface HeldResult {
+  held: true;
+  parts_used: UsedPart[];
+}
+
+export const isHeld = (r: StockMovement | HeldResult): r is HeldResult => "held" in r;
+
 /** Every stock change; refreshes the part, the lists and the work order. */
 export function useStockAction() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (action: StockAction) => {
       if (action.kind === "reverse") {
-        return api<StockMovement>(`${BASE}/${action.id}/reverse`, { method: "POST", body: { note: action.note ?? "" } });
+        return api<StockMovement | HeldResult>(`${BASE}/${action.id}/reverse`, { method: "POST", body: { note: action.note ?? "" } });
       }
       const { kind, ...body } = action;
-      return api<StockMovement>(`${BASE}/${kind}`, { method: "POST", body });
+      return api<StockMovement | HeldResult>(`${BASE}/${kind}`, { method: "POST", body });
     },
-    onSuccess: (movement) => {
+    onSuccess: (result, action) => {
       void qc.invalidateQueries({ queryKey: stockKeys.all });
       void qc.invalidateQueries({ queryKey: partKeys.all });
-      if (movement.work_order) void qc.invalidateQueries({ queryKey: woKeys.detail(movement.work_order) });
+      const wo = "work_order" in action ? action.work_order : isHeld(result) ? null : result.work_order;
+      if (wo) {
+        void qc.invalidateQueries({ queryKey: woKeys.detail(wo) });
+        void qc.invalidateQueries({ queryKey: woKeys.finalInvoice(wo) });
+      }
     },
   });
 }

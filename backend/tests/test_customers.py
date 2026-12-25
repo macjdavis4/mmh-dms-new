@@ -158,3 +158,99 @@ def test_feature_flag_off_hides_customers(client_for: Any) -> None:
     flag.enabled = False
     flag.save()
     assert client_for("admin").get(URL).status_code == 404
+
+
+# --- Business name and people's names on the Add customer form ------------------------------
+
+
+@pytest.mark.django_db
+def test_business_with_contact_name_creates_main_contact(client_for: Any) -> None:
+    admin_client = client_for("admin")
+    r = admin_client.post(
+        URL,
+        {
+            "kind": "business",
+            "name": " Bangor  Hydro ",
+            "contact_first_name": "Tracie",
+            "contact_last_name": "Smith",
+        },
+        format="json",
+    )
+    assert r.status_code == 201, r.content
+    body = r.json()
+    assert body["name"] == "Bangor Hydro"
+    assert body["first_name"] == "" and body["last_name"] == ""
+    [contact] = body["contacts"]
+    assert (contact["first_name"], contact["last_name"], contact["is_primary"]) == (
+        "Tracie",
+        "Smith",
+        True,
+    )
+
+
+@pytest.mark.django_db
+def test_business_needs_business_name(client_for: Any) -> None:
+    admin_client = client_for("admin")
+    r = admin_client.post(URL, {"kind": "business", "contact_first_name": "Ann"}, format="json")
+    assert r.status_code == 400
+    assert "name" in r.json()["fields"]
+
+
+@pytest.mark.django_db
+def test_business_without_contact_name_has_no_contacts(client_for: Any) -> None:
+    admin_client = client_for("admin")
+    r = admin_client.post(URL, {"kind": "business", "name": "Acme"}, format="json")
+    assert r.status_code == 201
+    assert r.json()["contacts"] == []
+
+
+@pytest.mark.django_db
+def test_individual_name_built_from_first_and_last(client_for: Any) -> None:
+    admin_client = client_for("admin")
+    r = admin_client.post(
+        URL,
+        {"kind": "individual", "first_name": "Jo", "last_name": "Leclair", "name": "ignored"},
+        format="json",
+    )
+    assert r.status_code == 201, r.content
+    body = r.json()
+    assert (body["name"], body["first_name"], body["last_name"]) == ("Jo Leclair", "Jo", "Leclair")
+    assert body["contacts"] == []
+
+
+@pytest.mark.django_db
+def test_individual_needs_a_name(client_for: Any) -> None:
+    admin_client = client_for("admin")
+    r = admin_client.post(URL, {"kind": "individual"}, format="json")
+    assert r.status_code == 400
+    assert "last_name" in r.json()["fields"]
+
+
+@pytest.mark.django_db
+def test_editing_individual_last_name_updates_filing_name(client_for: Any) -> None:
+    admin_client = client_for("admin")
+    c = make_customer(kind="individual", name="Jo Leclair", first_name="Jo", last_name="Leclair")
+    r = admin_client.patch(f"{URL}/{c.id}", {"last_name": "Martin"}, format="json")
+    assert r.status_code == 200, r.content
+    assert r.json()["name"] == "Jo Martin"
+
+
+@pytest.mark.django_db
+def test_existing_customer_without_first_last_keeps_name(client_for: Any) -> None:
+    admin_client = client_for("admin")
+    c = make_customer(kind="individual", name="Old Card Name")
+    r = admin_client.patch(f"{URL}/{c.id}", {"phone": "207-555-0199"}, format="json")
+    assert r.status_code == 200, r.content
+    assert r.json()["name"] == "Old Card Name"
+
+
+@pytest.mark.django_db
+def test_switching_to_business_clears_individual_names(client_for: Any) -> None:
+    admin_client = client_for("admin")
+    c = make_customer(kind="individual", name="Jo Leclair", first_name="Jo", last_name="Leclair")
+    r = admin_client.patch(
+        f"{URL}/{c.id}", {"kind": "business", "name": "Leclair Logging"}, format="json"
+    )
+    assert r.status_code == 200, r.content
+    body = r.json()
+    assert (body["name"], body["first_name"], body["last_name"]) == ("Leclair Logging", "", "")

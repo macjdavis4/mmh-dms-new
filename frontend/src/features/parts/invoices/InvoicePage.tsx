@@ -22,7 +22,8 @@ import { cn } from "@/lib/utils";
 import { canReceiveInvoices, fileUrl, useInvoice, useInvoiceAction, useLineAction, useSaveInvoice } from "./api";
 import { InvoiceStatusBadge } from "./bits";
 import { blankLine, checkTotals, type LineDraft, linesBody, receivable, toDraft } from "./draft";
-import { CloseLineDialog, ReceiveLineDialog } from "./LineDialogs";
+import { CloseLineDialog, LineWorkOrderDialog, ReceiveLineDialog } from "./LineDialogs";
+import { WorkOrderSelect } from "./WorkOrderSelect";
 
 interface Header {
   supplier: string;
@@ -113,6 +114,23 @@ function LineEditor({
           <span className="flex min-h-11 items-center text-lg font-bold tabular-nums">{amount === null ? "—" : formatCents(amount)}</span>
         </div>
       </div>
+      {!line.not_stocked && (
+        <Field
+          id={id("wo")}
+          label="For work order (optional)"
+          error={fe("work_order")}
+          hint="Received parts go into stock and are held for that job until its final invoice."
+          className="sm:max-w-xl"
+        >
+          <WorkOrderSelect
+            id={id("wo")}
+            value={line.work_order}
+            current={line.work_order_number}
+            invalid={Boolean(fe("work_order"))}
+            onChange={(work_order, work_order_number) => onChange({ work_order, work_order_number })}
+          />
+        </Field>
+      )}
       <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
         <input type="checkbox" className="accent-primary size-5" checked={line.not_stocked} onChange={(e) => onChange({ not_stocked: e.target.checked })} />
         Not a stock item (freight, core charge, fee)
@@ -130,6 +148,7 @@ function LineView({
   onArrived,
   onClose,
   onReopen,
+  onWorkOrder,
 }: {
   line: InvoiceLine;
   canReceive: boolean;
@@ -137,6 +156,7 @@ function LineView({
   onArrived: () => void;
   onClose: () => void;
   onReopen: () => void;
+  onWorkOrder: () => void;
 }) {
   const expected = Number(line.quantity_shipped) + Number(line.quantity_backordered);
   const waiting = Number(line.outstanding) > 0;
@@ -160,6 +180,25 @@ function LineView({
         </span>
         <span className="text-muted-foreground block text-sm">{line.part_summary?.description ?? line.description}</span>
         {line.closed_reason && <span className="text-muted-foreground block text-xs">{line.closed_reason}</span>}
+        {!line.not_stocked && (line.work_order || (canReceive && open && waiting)) && (
+          <span className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+            {line.work_order ? (
+              <>
+                For{" "}
+                <Link to={`/service/${line.work_order}`} className="text-primary font-semibold hover:underline">
+                  {line.work_order_number}
+                </Link>
+              </>
+            ) : (
+              <span className="text-muted-foreground">Into stock</span>
+            )}
+            {canReceive && open && waiting && (
+              <Button variant="link" className="h-auto min-h-11 p-0 text-sm" onClick={onWorkOrder}>
+                {line.work_order ? "Change" : "For a work order…"}
+              </Button>
+            )}
+          </span>
+        )}
       </span>
       <span className="flex items-center gap-4 sm:gap-6">
         {!line.not_stocked && (
@@ -339,6 +378,7 @@ function InvoiceView({ invoice }: { invoice: Invoice }) {
   const [dialog, setDialog] = useState<"receive" | "cancel" | null>(null);
   const [arrived, setArrived] = useState<InvoiceLine | null>(null);
   const [closing, setClosing] = useState<InvoiceLine | null>(null);
+  const [forJob, setForJob] = useState<InvoiceLine | null>(null);
   const lineAction = useLineAction();
 
   // Fresh data from the server (after saving or receiving) replaces the form.
@@ -493,6 +533,7 @@ function InvoiceView({ invoice }: { invoice: Invoice }) {
                   onArrived={() => setArrived(line)}
                   onClose={() => setClosing(line)}
                   onReopen={() => lineAction.mutate({ id: line.id, kind: "reopen" })}
+                  onWorkOrder={() => setForJob(line)}
                 />
               ))}
             </ul>
@@ -594,6 +635,7 @@ function InvoiceView({ invoice }: { invoice: Invoice }) {
       {dialog === "cancel" && <CancelDialog invoice={invoice} onClose={() => setDialog(null)} />}
       {arrived && <ReceiveLineDialog invoiceId={invoice.id} line={arrived} onClose={() => setArrived(null)} />}
       {closing && <CloseLineDialog line={closing} onClose={() => setClosing(null)} />}
+      {forJob && <LineWorkOrderDialog line={forJob} onClose={() => setForJob(null)} />}
     </div>
   );
 }

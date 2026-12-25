@@ -112,8 +112,11 @@ export function useInvoiceAction(id: string) {
 export function useLineAction() {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: ({ id, kind, reason }: { id: string; kind: "close" | "reopen"; reason?: string }) =>
-      api<unknown>(`/api/v1/parts-invoice-lines/${id}/${kind}`, { method: "POST", body: kind === "close" ? { reason: reason ?? "" } : {} }),
+    mutationFn: ({ id, kind, reason, work_order }: { id: string; kind: "close" | "reopen" | "work-order"; reason?: string; work_order?: string | null }) =>
+      api<unknown>(`/api/v1/parts-invoice-lines/${id}/${kind}`, {
+        method: "POST",
+        body: kind === "close" ? { reason: reason ?? "" } : kind === "work-order" ? { work_order: work_order ?? null } : {},
+      }),
     onSuccess: () => refresh(),
   });
 }

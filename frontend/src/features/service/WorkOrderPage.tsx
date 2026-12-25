@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { WorkOrderParts } from "@/features/parts/WorkOrderParts";
+import { isOn, useFlags } from "@/lib/flags";
 import { ApiError } from "@/lib/api";
 import { formatDate, formatDateTime, formatNumber, todayISO } from "@/lib/format";
 import { hasAnyRole } from "@/lib/roles";
@@ -21,6 +22,7 @@ import type { WorkOrder } from "@/lib/types";
 import { WORK_ORDER_KINDS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+import { FinalInvoice } from "./FinalInvoice";
 import { canEditWorkOrders, useAddLabor, useLaborAction, useMechanics, useSaveWorkOrder, useSetStatus, useWorkOrder } from "./api";
 import { dueText, unitLabel, WorkOrderStatusBadge } from "./bits";
 
@@ -179,8 +181,10 @@ function Labor({ wo, canEdit }: { wo: WorkOrder; canEdit: boolean }) {
 
 function WorkOrderView({ wo }: { wo: WorkOrder }) {
   const user = useCurrentUser();
-  const canEdit = canEditWorkOrders(user.roles) && !wo.is_deleted;
+  const canEdit = canEditWorkOrders(user.roles) && !wo.is_deleted && !wo.invoiced;
   const editable = canEdit && wo.status !== "cancelled";
+  const flags = useFlags();
+  const invoicing = isOn(flags.data?.flags, "work-order-invoicing");
   const mechanics = useMechanics();
   const save = useSaveWorkOrder(wo.id);
   const status = useSetStatus(wo.id);
@@ -416,7 +420,8 @@ function WorkOrderView({ wo }: { wo: WorkOrder }) {
       </div>
 
       <Labor wo={wo} canEdit={canEdit} />
-      {wo.parts_used !== null && <WorkOrderParts wo={{ ...wo, parts_used: wo.parts_used }} />}
+      {wo.parts_used !== null && <WorkOrderParts wo={{ ...wo, parts_used: wo.parts_used }} holding={invoicing} />}
+      {invoicing && <FinalInvoice wo={wo} />}
 
       {editable && dirty && (
         <div className="bg-card/95 supports-[backdrop-filter]:bg-card/85 fixed inset-x-0 bottom-0 z-20 border-t backdrop-blur lg:left-64">

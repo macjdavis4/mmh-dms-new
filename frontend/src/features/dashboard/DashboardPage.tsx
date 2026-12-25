@@ -134,6 +134,11 @@ function StatusRow({ ok, label, detail }: { ok: boolean; label: string; detail: 
   );
 }
 
+/** A job ready to run that nobody has picked up for 10 minutes. */
+function waitingTooLong(since: string | null): boolean {
+  return since !== null && Date.now() - new Date(since).getTime() > 10 * 60_000;
+}
+
 function SystemHealthCard() {
   const { data, isPending, isError } = useQuery({
     queryKey: ["admin", "health"],
@@ -167,9 +172,26 @@ function SystemHealthCard() {
               detail={data.migrations === "ok" ? "Up to date" : data.migrations}
             />
             <StatusRow
-              ok={(data.jobs.failed ?? 0) === 0}
+              ok={data.worker.running}
+              label="Background worker"
+              detail={
+                data.worker.running
+                  ? "Running"
+                  : data.worker.last_seen
+                    ? `Not running · last seen ${new Date(data.worker.last_seen).toLocaleString()}`
+                    : "Not running"
+              }
+            />
+            <StatusRow
+              ok={(data.jobs.failed ?? 0) === 0 && !waitingTooLong(data.worker.oldest_waiting)}
               label="Background jobs"
-              detail={(data.jobs.failed ?? 0) > 0 ? `${data.jobs.failed ?? 0} failed` : `${data.jobs.todo ?? 0} waiting`}
+              detail={
+                (data.jobs.failed ?? 0) > 0
+                  ? `${data.jobs.failed ?? 0} failed`
+                  : waitingTooLong(data.worker.oldest_waiting)
+                    ? `${data.jobs.todo ?? 0} waiting since ${new Date(data.worker.oldest_waiting ?? "").toLocaleString()}`
+                    : `${data.jobs.todo ?? 0} waiting`
+              }
             />
             <StatusRow
               ok={backup?.status === "succeeded"}

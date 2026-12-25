@@ -11,6 +11,7 @@ import { formatQty } from "@/lib/format";
 import type { InvoiceLine } from "@/lib/types";
 
 import { useInvoiceAction, useLineAction } from "./api";
+import { WorkOrderSelect } from "./WorkOrderSelect";
 
 const label = (l: InvoiceLine) => l.part_summary?.part_number ?? (l.part_number || l.description);
 
@@ -100,6 +101,57 @@ export function CloseLineDialog({ line, onClose }: { line: InvoiceLine; onClose:
           </Button>
           <Button type="submit" form="close-line" variant="cta" disabled={!reason.trim() || action.isPending}>
             {action.isPending && <Loader2 className="size-4 animate-spin" />} Won't come
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Tie a line to a work order (or none) for the parts still to come. */
+export function LineWorkOrderDialog({ line, onClose }: { line: InvoiceLine; onClose: () => void }) {
+  const action = useLineAction();
+  const [workOrder, setWorkOrder] = useState<{ id: string | null; number: string | null }>({ id: line.work_order, number: line.work_order_number });
+  const err = action.error instanceof ApiError ? action.error : null;
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="text-xl font-bold">Work order for {label(line)}</DialogTitle>
+          <DialogDescription>
+            The {formatQty(line.outstanding)} still to come go into stock and are held for this job when they arrive. Parts already received stay
+            where they are.
+          </DialogDescription>
+        </DialogHeader>
+        <Field id="line-wo" label="For work order" error={err?.fieldError("work_order")}>
+          <WorkOrderSelect
+            id="line-wo"
+            value={workOrder.id}
+            current={workOrder.number}
+            invalid={Boolean(err?.fieldError("work_order"))}
+            onChange={(id, number) => setWorkOrder({ id, number })}
+          />
+        </Field>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="cta"
+            disabled={action.isPending}
+            onClick={() =>
+              action.mutate(
+                { id: line.id, kind: "work-order", work_order: workOrder.id },
+                {
+                  onSuccess: () => {
+                    toast.success(workOrder.number ? `${label(line)}: for ${workOrder.number}` : `${label(line)}: into stock`);
+                    onClose();
+                  },
+                },
+              )
+            }
+          >
+            {action.isPending && <Loader2 className="size-4 animate-spin" />} Save
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -152,6 +152,12 @@ export function PartPage() {
                 <dt className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">On hand</dt>
                 <dd className="flex flex-wrap items-center gap-3">
                   <span className="text-4xl font-extrabold tabular-nums">{formatQty(p.on_hand)}</span>
+                  {Number(p.held ?? 0) > 0 && (
+                    <span className="text-muted-foreground text-sm">
+                      <span className="text-foreground font-semibold">{formatQty(p.held)}</span> held for work orders ·{" "}
+                      <span className="text-foreground font-semibold">{formatQty(p.available)}</span> available
+                    </span>
+                  )}
                   {p.low && (
                     <Badge variant="outline" className="border-warning/50 text-warning font-semibold">
                       {Number(p.on_hand) > 0 ? "Low: time to reorder" : "Out of stock"}

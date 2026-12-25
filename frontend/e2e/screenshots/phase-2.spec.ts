@@ -94,7 +94,7 @@ for (const viewport of Object.keys(VIEWPORTS) as Viewport[]) {
         await dialog.getByRole("button", { name: "Add customer" }).click();
         await expect(dialog.getByText(/Enter/).first()).toBeVisible();
         await shot(page, "customer-form-errors", false);
-        await dialog.getByLabel("Name").fill("Moosehead Marine");
+        await dialog.getByLabel("Business name").fill("Moosehead Marine");
         await dialog.getByLabel("Account number (optional)").fill("MM-2001");
         await dialog.getByLabel("Phone").fill("207-555-0170");
         await dialog.getByLabel("Email").fill("office@mooseheadmarine.example");

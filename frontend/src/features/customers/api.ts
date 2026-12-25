@@ -31,7 +31,14 @@ export function useCustomer(id: string) {
   });
 }
 
-export type CustomerInput = Pick<Customer, "name" | "kind" | "account_number" | "phone" | "email" | "website" | "notes">;
+export type CustomerInput = Pick<
+  Customer,
+  "name" | "kind" | "first_name" | "last_name" | "account_number" | "phone" | "email" | "website" | "notes"
+> & {
+  /** Adding a business: its main contact, made into a contact with the customer. */
+  contact_first_name?: string;
+  contact_last_name?: string;
+};
 
 export function useSaveCustomer(id?: string) {
   const qc = useQueryClient();

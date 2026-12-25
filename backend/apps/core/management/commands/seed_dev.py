@@ -52,6 +52,7 @@ LIVE_FLAGS = [
     "parts-invoices",
     "reports",
     "offline",
+    "work-order-invoicing",
 ]
 
 # Features still being built: created switched off.

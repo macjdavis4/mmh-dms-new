@@ -169,6 +169,7 @@ class AdminHealthView(APIView):
         db_ok, db_detail = health._check_database()
         _, mig_detail = health._check_migrations() if db_ok else (False, "skipped")
         jobs: dict[str, Any] = {}
+        worker: dict[str, Any] = {"last_seen": None, "running": False, "oldest_waiting": None}
         if db_ok:
             with connection.cursor() as cur:
                 cur.execute(
@@ -176,6 +177,7 @@ class AdminHealthView(APIView):
                     "WHERE status IN ('todo','doing','failed') GROUP BY status"
                 )
                 jobs = {row[0]: row[1] for row in cur.fetchall()}
+                worker = health.worker_status(cur)
         latest = (
             BackupRun.objects.exclude(kind=BackupRun.Kind.PAPER).order_by("-started_at").first()
         )
@@ -185,6 +187,7 @@ class AdminHealthView(APIView):
                 "database": db_detail,
                 "migrations": mig_detail,
                 "jobs": jobs,
+                "worker": worker,
                 "last_backup": {
                     "status": latest.status,
                     "started_at": latest.started_at,

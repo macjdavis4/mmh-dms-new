@@ -9,6 +9,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, Q, QuerySet
 from django.http import FileResponse, Http404
 from rest_framework import mixins, serializers, status, viewsets
@@ -21,6 +22,7 @@ from rest_framework.response import Response
 from apps.accounts.permissions import HasRole
 from apps.accounts.roles import Role
 from apps.core.api import RequiresFlag
+from apps.service.models import WorkOrder
 
 from . import invoices
 from .models import Invoice, InvoiceLine, Part
@@ -43,6 +45,12 @@ class LineSerializer(serializers.ModelSerializer[InvoiceLine]):
     )
     part_summary = serializers.SerializerMethodField()
     part_on_hand = serializers.SerializerMethodField()
+    work_order = serializers.PrimaryKeyRelatedField(
+        queryset=WorkOrder.objects.all(), required=False, allow_null=True
+    )
+    work_order_number = serializers.CharField(
+        source="work_order.number", read_only=True, default=None
+    )
     received = serializers.SerializerMethodField()
     outstanding = serializers.SerializerMethodField()
     amount = serializers.SerializerMethodField()
@@ -63,6 +71,8 @@ class LineSerializer(serializers.ModelSerializer[InvoiceLine]):
             "unit_cost",
             "amount",
             "not_stocked",
+            "work_order",
+            "work_order_number",
             "check_reason",
             "received",
             "outstanding",
@@ -91,6 +101,14 @@ class LineSerializer(serializers.ModelSerializer[InvoiceLine]):
         stock = getattr(obj.part, "stock", None)
         return str(stock.on_hand) if stock else "0.00"
 
+    def validate_work_order(self, value: WorkOrder | None) -> WorkOrder | None:
+        if self.instance is not None and value == getattr(self.instance, "work_order", None):
+            return value
+        try:
+            return invoices.check_work_order(value)  # type: ignore[no-any-return]
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.message_dict["work_order"]) from exc
+
     def get_received(self, obj: InvoiceLine) -> str:
         return f"{invoices.received(obj):.2f}"
 
@@ -115,6 +133,18 @@ class LineSerializer(serializers.ModelSerializer[InvoiceLine]):
         ):
             raise serializers.ValidationError({"description": "Say what the line is."})
         return attrs
+
+
+class LineWorkOrderSerializer(serializers.Serializer[Any]):
+    work_order = serializers.PrimaryKeyRelatedField(
+        queryset=WorkOrder.objects.all(), allow_null=True
+    )
+
+    def validate_work_order(self, value: WorkOrder | None) -> WorkOrder | None:
+        try:
+            return invoices.check_work_order(value)  # type: ignore[no-any-return]
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.message_dict["work_order"]) from exc
 
 
 class InvoiceListSerializer(serializers.ModelSerializer[Invoice]):
@@ -208,7 +238,9 @@ class InvoiceSerializer(serializers.ModelSerializer[Invoice]):
     def to_representation(self, instance: Invoice) -> dict[str, Any]:
         data = super().to_representation(instance)
         lines = invoices.with_received(
-            instance.lines.select_related("part", "part__stock", "part__superseded_by")
+            instance.lines.select_related(
+                "part", "part__stock", "part__superseded_by", "work_order"
+            )
         )
         data["lines"] = LineSerializer(lines, many=True).data
         return data
@@ -387,7 +419,7 @@ class InvoiceViewSet(
     @action(detail=False, methods=["get"])
     def backorders(self, request: Request) -> Response:
         """Everything still to come on invoices that have started receiving."""
-        rows = invoices.backorders().select_related("part__stock")
+        rows = invoices.backorders().select_related("part__stock", "work_order")
         return Response(BackorderSerializer(rows, many=True).data)
 
     @action(detail=False, methods=["get"])
@@ -411,13 +443,24 @@ class InvoiceLineViewSet(viewsets.GenericViewSet[InvoiceLine]):
         return [FLAG(), INVOICE_FLAG(), CanReceiveInvoices()]
 
     def get_queryset(self) -> QuerySet[InvoiceLine]:
-        return InvoiceLine.objects.select_related("invoice", "part")
+        return InvoiceLine.objects.select_related("invoice", "part", "work_order")
 
     @action(detail=True, methods=["post"])
     def close(self, request: Request, pk: str | None = None) -> Response:
         data = ReasonSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         line = invoices.close_line(self.get_object(), data.validated_data["reason"])
+        return Response(
+            LineSerializer(invoices.with_received(InvoiceLine.objects).get(pk=line.pk)).data
+        )
+
+    @action(detail=True, methods=["post"], url_path="work-order")
+    def work_order(self, request: Request, pk: str | None = None) -> Response:
+        """Tie the line to a work order (or none) for parts still to come."""
+        line = self.get_object()
+        data = LineWorkOrderSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        line = invoices.set_work_order(line, data.validated_data.get("work_order"))
         return Response(
             LineSerializer(invoices.with_received(InvoiceLine.objects).get(pk=line.pk)).data
         )
