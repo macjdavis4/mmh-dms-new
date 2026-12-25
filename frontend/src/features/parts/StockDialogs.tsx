@@ -12,7 +12,7 @@ import { formatQty } from "@/lib/format";
 import type { PartSummary, StockMovement } from "@/lib/types";
 
 import { PartPicker } from "./PartPicker";
-import { type StockAction, useStockAction } from "./stock";
+import { type HeldResult, type StockAction, isHeld, useStockAction } from "./stock";
 
 function StockDialog({
   title,
@@ -83,14 +83,18 @@ function QuantityField({ id, label, value, onChange, error, hint }: { id: string
 function useRun(onClose: () => void) {
   const action = useStockAction();
   const error = action.error instanceof ApiError ? action.error : null;
-  const run = (body: StockAction, message: (m: StockMovement) => string) =>
+  // Receive, count and reverse answer with a ledger line; parts put on or
+  // taken off a job may answer with the job's held parts instead.
+  const runAny = (body: StockAction, message: (m: StockMovement | HeldResult) => string) =>
     action.mutate(body, {
       onSuccess: (m) => {
         toast.success(message(m));
         onClose();
       },
     });
-  return { run, error, pending: action.isPending };
+  const run = (body: StockAction, message: (m: StockMovement) => string) =>
+    runAny(body, (m) => (isHeld(m) ? "Done." : message(m)));
+  return { run, runAny, error, pending: action.isPending };
 }
 
 export function ReceiveDialog({ part, showCost, onClose }: { part: PartSummary & { cost?: string | null }; showCost: boolean; onClose: () => void }) {
@@ -158,14 +162,26 @@ export function CountDialog({ part, onHand, onClose }: { part: PartSummary; onHa
   );
 }
 
-export function UsePartDialog({ workOrder, onClose }: { workOrder: { id: string; number: string }; onClose: () => void }) {
-  const { run, error, pending } = useRun(onClose);
+export function UsePartDialog({
+  workOrder,
+  holding = false,
+  onClose,
+}: {
+  workOrder: { id: string; number: string };
+  holding?: boolean;
+  onClose: () => void;
+}) {
+  const { runAny, error, pending } = useRun(onClose);
   const [part, setPart] = useState<PartSummary | null>(null);
   const [quantity, setQuantity] = useState("1");
   return (
     <StockDialog
       title={`Add a part to ${workOrder.number}`}
-      description="Take it off the shelf for this job. It comes out of stock now and is charged at today's list price."
+      description={
+        holding
+          ? "Take it off the shelf for this job. It's held for the job at today's list price, and comes out of stock with the final invoice."
+          : "Take it off the shelf for this job. It comes out of stock now and is charged at today's list price."
+      }
       submitLabel="Add part"
       canSubmit={part !== null && positive(quantity)}
       pending={pending}
@@ -173,7 +189,9 @@ export function UsePartDialog({ workOrder, onClose }: { workOrder: { id: string;
       onClose={onClose}
       onSubmit={() =>
         part &&
-        run({ kind: "issue", part: part.id, work_order: workOrder.id, quantity }, (m) => `${m.part_summary.part_number} added. ${formatQty(m.balance_after)} left on the shelf.`)
+        runAny({ kind: "issue", part: part.id, work_order: workOrder.id, quantity }, (m) =>
+          isHeld(m) ? `${part.part_number} held for ${workOrder.number}.` : `${m.part_summary.part_number} added. ${formatQty(m.balance_after)} left on the shelf.`,
+        )
       }
     >
       <Field id="use-part" label="Part" error={error?.fieldError("part")}>
@@ -185,7 +203,7 @@ export function UsePartDialog({ workOrder, onClose }: { workOrder: { id: string;
 }
 
 export function ReturnDialog({ workOrder, part, used, onClose }: { workOrder: { id: string; number: string }; part: PartSummary; used: string; onClose: () => void }) {
-  const { run, error, pending } = useRun(onClose);
+  const { runAny, error, pending } = useRun(onClose);
   const [quantity, setQuantity] = useState(Number(used) === 1 ? "1" : "");
   return (
     <StockDialog
@@ -196,7 +214,9 @@ export function ReturnDialog({ workOrder, part, used, onClose }: { workOrder: { 
       pending={pending}
       error={error}
       onClose={onClose}
-      onSubmit={() => run({ kind: "return", part: part.id, work_order: workOrder.id, quantity }, (m) => `${formatQty(m.quantity)} back on the shelf.`)}
+      onSubmit={() =>
+        runAny({ kind: "return", part: part.id, work_order: workOrder.id, quantity }, () => `${formatQty(quantity)} of ${part.part_number} back on the shelf.`)
+      }
     >
       <QuantityField
         id="return-qty"

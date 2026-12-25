@@ -1,6 +1,7 @@
 import {
   ArrowRightLeft,
   BarChart3,
+  Calculator,
   CalendarClock,
   FileUp,
   Gauge,
@@ -136,6 +137,7 @@ export const NAV: NavSection[] = [
       { label: "Site settings", to: "/admin/settings", icon: Settings2, roles: ["admin"] },
       { label: "Audit log", to: "/admin/audit", icon: ScrollText, roles: ["admin"] },
       { label: "Paper backup", to: "/admin/paper-backup", icon: Printer, roles: ["admin"] },
+      { label: "QuickBooks", to: "/admin/quickbooks", icon: Calculator, roles: ["admin"], flag: "work-order-invoicing" },
       { label: "API keys", to: "/admin/api-keys", icon: KeyRound, roles: ["admin"], flag: "batch-import" },
     ],
   },

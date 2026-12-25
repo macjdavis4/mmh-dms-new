@@ -13,6 +13,8 @@ export interface LineDraft {
   quantity_backordered: string;
   unit_cost: string;
   not_stocked: boolean;
+  work_order: string | null;
+  work_order_number: string | null;
 }
 
 let next = 0;
@@ -33,6 +35,8 @@ export function toDraft(line: InvoiceLine): LineDraft {
     quantity_backordered: qty(line.quantity_backordered),
     unit_cost: line.unit_cost ?? "",
     not_stocked: line.not_stocked,
+    work_order: line.work_order,
+    work_order_number: line.work_order_number,
   };
 }
 
@@ -48,6 +52,8 @@ export function blankLine(): LineDraft {
     quantity_backordered: "0",
     unit_cost: "",
     not_stocked: false,
+    work_order: null,
+    work_order_number: null,
   };
 }
 
@@ -62,6 +68,7 @@ export function linesBody(lines: LineDraft[]) {
     quantity_backordered: l.quantity_backordered || "0",
     unit_cost: l.unit_cost === "" ? null : l.unit_cost,
     not_stocked: l.not_stocked,
+    work_order: l.not_stocked ? null : l.work_order,
   }));
 }
 

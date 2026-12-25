@@ -96,7 +96,9 @@ export function PartPicker({
                 <span className="flex items-baseline justify-between gap-3">
                   <span className="font-mono font-semibold">{p.part_number}</span>
                   {showStock && p.on_hand !== null && (
-                    <span className={Number(p.on_hand) > 0 ? "text-xs font-semibold" : "text-destructive text-xs font-semibold"}>{formatQty(p.on_hand)} on hand</span>
+                    <span className={Number(p.available ?? p.on_hand) > 0 ? "text-xs font-semibold" : "text-destructive text-xs font-semibold"}>
+                      {Number(p.held ?? 0) > 0 ? `${formatQty(p.available)} available (${formatQty(p.held)} held)` : `${formatQty(p.on_hand)} on hand`}
+                    </span>
                   )}
                 </span>
                 <span className="text-muted-foreground text-xs">{[p.manufacturer, p.description].filter(Boolean).join(" · ")}</span>

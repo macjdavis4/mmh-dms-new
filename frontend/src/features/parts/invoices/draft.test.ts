@@ -18,6 +18,8 @@ const line = (over: Partial<InvoiceLine>): InvoiceLine => ({
   unit_cost: "9.80",
   amount: "58.80",
   not_stocked: false,
+  work_order: null,
+  work_order_number: null,
   check_reason: "",
   received: "0.00",
   outstanding: "8.00",
@@ -27,6 +29,13 @@ const line = (over: Partial<InvoiceLine>): InvoiceLine => ({
 });
 
 describe("invoice drafts", () => {
+  it("keeps a line's work order, and sends it", () => {
+    const d = toDraft(line({ work_order: "wo1", work_order_number: "WO-20012" }));
+    expect(d.work_order_number).toBe("WO-20012");
+    expect(linesBody([d])[0]).toMatchObject({ work_order: "wo1" });
+    expect(linesBody([blankLine()])[0]).toMatchObject({ work_order: null });
+  });
+
   it("round-trips a line to the API body", () => {
     const draft = toDraft(line({}));
     expect(draft.quantity_shipped).toBe("6");
@@ -39,12 +48,13 @@ describe("invoice drafts", () => {
       quantity_backordered: "2",
       unit_cost: "9.80",
       not_stocked: false,
+      work_order: null,
     });
   });
 
   it("drops the part from non-stock lines and blanks costs to null", () => {
-    const fee = { ...blankLine(), description: "Freight", not_stocked: true, part: line({}).part_summary };
-    expect(linesBody([fee])[0]).toMatchObject({ part: null, unit_cost: null, not_stocked: true });
+    const fee = { ...blankLine(), description: "Freight", not_stocked: true, part: line({}).part_summary, work_order: "wo1" };
+    expect(linesBody([fee])[0]).toMatchObject({ part: null, unit_cost: null, not_stocked: true, work_order: null });
     expect(linesBody([fee])[0]).not.toHaveProperty("id");
   });
 
