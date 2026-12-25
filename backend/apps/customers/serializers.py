@@ -118,6 +118,14 @@ class CustomerListSerializer(serializers.ModelSerializer[Customer]):
 class CustomerSerializer(serializers.ModelSerializer[Customer]):
     contacts = serializers.SerializerMethodField()
     addresses = serializers.SerializerMethodField()
+    # Adding a business: its main contact's name, made into a contact in the
+    # same transaction. Ignored when editing (contacts are edited on the page).
+    contact_first_name = serializers.CharField(
+        max_length=80, required=False, allow_blank=True, default="", write_only=True
+    )
+    contact_last_name = serializers.CharField(
+        max_length=80, required=False, allow_blank=True, default="", write_only=True
+    )
 
     class Meta:
         model = Customer
@@ -125,6 +133,10 @@ class CustomerSerializer(serializers.ModelSerializer[Customer]):
             "id",
             "name",
             "kind",
+            "first_name",
+            "last_name",
+            "contact_first_name",
+            "contact_last_name",
             "account_number",
             "phone",
             "email",
@@ -137,6 +149,8 @@ class CustomerSerializer(serializers.ModelSerializer[Customer]):
             "updated_at",
         ]
         read_only_fields = ["id", "is_deleted", "created_at", "updated_at"]
+        # Checked in validate(): an individual's name is built from first and last.
+        extra_kwargs = {"name": {"required": False, "allow_blank": True}}
 
     def get_contacts(self, obj: Customer) -> list[dict[str, Any]]:
         return ContactSerializer(obj.contacts.filter(deleted_at__isnull=True), many=True).data  # type: ignore[return-value]
@@ -144,11 +158,46 @@ class CustomerSerializer(serializers.ModelSerializer[Customer]):
     def get_addresses(self, obj: Customer) -> list[dict[str, Any]]:
         return AddressSerializer(obj.addresses.filter(deleted_at__isnull=True), many=True).data  # type: ignore[return-value]
 
-    def validate_name(self, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise serializers.ValidationError("Enter the customer's name.")
-        return value
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        """A business needs its business name. An individual needs a first or
+        last name; their filing name is built from them ("First Last")."""
+        instance = self.instance
+        kind = attrs.get("kind", instance.kind if instance else Customer.Kind.BUSINESS)
+        for key in ("name", "first_name", "last_name", "contact_first_name", "contact_last_name"):
+            if key in attrs:
+                attrs[key] = " ".join(attrs[key].split())
+        if kind == Customer.Kind.INDIVIDUAL:
+            first = attrs.get("first_name", instance.first_name if instance else "")
+            last = attrs.get("last_name", instance.last_name if instance else "")
+            if first or last:
+                attrs["name"] = f"{first} {last}".strip()
+            elif not attrs.get("name", instance.name if instance else ""):
+                raise serializers.ValidationError({"last_name": "Enter their first and last name."})
+        else:
+            if "name" in attrs or instance is None:
+                if not attrs.get("name", ""):
+                    raise serializers.ValidationError({"name": "Enter the business name."})
+            # Individuals' name fields don't apply to a business.
+            if "kind" in attrs or instance is None:
+                attrs["first_name"] = ""
+                attrs["last_name"] = ""
+        return attrs
+
+    @transaction.atomic
+    def create(self, validated_data: dict[str, Any]) -> Customer:
+        first = validated_data.pop("contact_first_name", "")
+        last = validated_data.pop("contact_last_name", "")
+        customer = super().create(validated_data)
+        if customer.kind == Customer.Kind.BUSINESS and (first or last):
+            Contact.objects.create(
+                customer=customer, first_name=first, last_name=last, is_primary=True
+            )
+        return customer
+
+    def update(self, instance: Customer, validated_data: dict[str, Any]) -> Customer:
+        validated_data.pop("contact_first_name", None)
+        validated_data.pop("contact_last_name", None)
+        return super().update(instance, validated_data)
 
     def validate_account_number(self, value: str) -> str:
         value = value.strip()

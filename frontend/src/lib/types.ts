@@ -162,6 +162,9 @@ export interface Customer {
   id: string;
   name: string;
   kind: "business" | "individual";
+  /** An individual's name as entered (blank for businesses and older records). */
+  first_name: string;
+  last_name: string;
   account_number: string;
   phone: string;
   email: string;
