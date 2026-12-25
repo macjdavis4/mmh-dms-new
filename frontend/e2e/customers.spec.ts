@@ -42,7 +42,7 @@ test.describe("as sales", () => {
     await page.goto("/customers");
     await page.getByRole("button", { name: "Add customer" }).first().click();
     let dialog = page.getByRole("dialog");
-    await expect(dialog.getByLabel("First name")).toHaveCount(0);
+    await expect(dialog.getByLabel("First name", { exact: true })).toHaveCount(0);
     await dialog.getByLabel("Business name").fill(`Dover Foxcroft Feed ${stamp}`);
     await dialog.getByLabel("Contact first name (optional)").fill("Tracie");
     await dialog.getByLabel("Contact last name (optional)").fill("Pelletier");
@@ -57,8 +57,8 @@ test.describe("as sales", () => {
     await expect(dialog.getByLabel("Business name")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Add customer" }).click();
     await expect(dialog.getByText("Enter their last name.")).toBeVisible();
-    await dialog.getByLabel("First name").fill("Rene");
-    await dialog.getByLabel("Last name").fill(`Gagnon${stamp}`);
+    await dialog.getByLabel("First name", { exact: true }).fill("Rene");
+    await dialog.getByLabel("Last name", { exact: true }).fill(`Gagnon${stamp}`);
     await dialog.getByRole("button", { name: "Add customer" }).click();
     await expect(page.getByRole("heading", { name: `Rene Gagnon${stamp}`, level: 1 })).toBeVisible();
   });
