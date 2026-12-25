@@ -114,6 +114,8 @@ def read_pdf(data: bytes) -> ReadResult:
             if time.monotonic() > deadline:
                 raise ReadError("The scan has too many pages to read in one go. Type the lines in.")
             for image in page.images:
+                if not image.data:
+                    continue  # an image pypdf couldn't extract
                 texts.append(ocr_image(image.data))
                 used_ocr = True
     except ReadError:

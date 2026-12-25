@@ -171,6 +171,15 @@ The database refuses it, so this can only be a near-miss (for example `O` vs `0`
 - **Received the wrong amount**: reverse that line in the part's *Stock history*; the quantity goes back on the invoice line, then receive the right amount.
 - Try the reader with `python manage.py make_sample_invoice /tmp/sample.pdf` (or `.png`).
 
+### Final invoice and QuickBooks
+
+- Parts put on a work order are held for it (still in stock, not available to others) until the work order's final invoice takes them out of stock. Switch this off with the `work-order-invoicing` flag: parts then leave stock as soon as they go on a job, as before, and the Final invoice card and *Admin > QuickBooks* disappear. Parts already held stay held; turn the flag back on to invoice them.
+- **"Only N available"** when adding a part: the rest is held for other jobs. The part page shows how many are held. Count the shelf if it has more.
+- **Make final invoice is greyed out**: the card lists why (not completed, parts for the job still to come on a supplier invoice, a part with no list price, no labor rate). Receive the parts, or close what won't come on the supplier invoice.
+- **QuickBooks won't import the file**: open it in Notepad. Account, item, terms, class and customer names must match QuickBooks exactly; fix them under *Admin > QuickBooks* (or the customer's name in the DMS), have an admin **Void** the final invoice with a reason, and make it again. Then import the new file (*File → Utilities → Import → IIF Files* in QuickBooks Desktop 2019). If the old one was imported, void it in QuickBooks too.
+- **Wrong amounts on an invoiced job**: an admin voids the final invoice (the parts go back to being held), fixes the job, and makes it again. The voided invoice stays in the audit log.
+- A ledger line made by a final invoice can't be reversed on its own; void the invoice instead. A supplier receipt whose parts are held for a job can't be reversed until they're taken off the job.
+
 ### Dashboard and reports
 
 - Dashboard numbers and reports are counted live from the records; nothing is cached or stored, so they always match the rest of the app. Switch the reports off with the `reports` flag (the dashboard keeps its tiles).
@@ -233,6 +242,12 @@ python3 infra/scripts/verify_restore.py <key>.counts.json "postgres://doadmin:..
 ```
 
 The private key (`BACKUP_AGE_IDENTITY`) is in the password manager and on paper in the office safe.
+
+### The background worker isn't running
+
+- The System health card shows *Background worker: Not running* (no heartbeat for 2 minutes) or *Background jobs: waiting since …* (a job ready to run that nobody picked up for 10 minutes). Invoices then stay on "Reading", and backups, paper backups and the nightly checks don't happen.
+- Since this release every deploy checks the worker is still up 20 seconds after it starts. If not, the deploy job fails *after* the new version is live and prints the worker's last log lines: read them in *Actions → Deploy → the failed job*.
+- On the server: `docker compose -p mmh -f /opt/mmh/current/docker-compose.prod.yml ps worker` and `... logs --tail 100 worker`. Common causes: the worker can't reach the database on its direct (non-pooled) connection, or a missing setting in `/opt/mmh/.env`. Fix, then redeploy (or `... up -d worker`).
 
 ### Background jobs show "failed" on the dashboard
 

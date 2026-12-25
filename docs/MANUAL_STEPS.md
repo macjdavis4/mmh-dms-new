@@ -316,6 +316,18 @@ No new bucket or service is needed: the paper backups go into the backup bucket 
 
 ---
 
+## Final invoice and QuickBooks Desktop
+
+Nothing to set up on servers. In the DMS and QuickBooks:
+
+1. [ ] **Look at the background worker first.** Sign in as an admin and look at the dashboard's *System health* card. If *Background worker* says *Not running*, invoices will stay on "Reading" and nightly backups won't run (this is likely why the monthly restore test found no backups). Deploy this release; if the deploy then fails with "the background worker keeps stopping", send me the log lines it prints.
+2. [ ] In QuickBooks Desktop, write down the exact names of: the Accounts Receivable account, the item and income account you use for labor, the item and income account for parts, the Maine sales tax item, the sales tax liability account and the tax agency (vendor), and your usual terms.
+3. [ ] In the DMS, open *Admin > QuickBooks*, type those names in exactly, set the **labor rate**, and save. (Until you do, the file uses placeholder names, and QuickBooks will say it doesn't recognise them.)
+4. [ ] Try one: complete a test work order for a customer that exists in QuickBooks with the **same name**, make its final invoice, download the file, and in QuickBooks choose *File → Utilities → Import → IIF Files*. Check the invoice it made. If anything is off, tell me what, and have an admin void the test invoice in the DMS (and delete it in QuickBooks).
+5. [ ] Tip: back up the QuickBooks company file before the first import.
+
+---
+
 ## Network-only access (office and VPN only)
 
 The DMS is reachable **only from the office address** (the VPN comes out there too). Everyone else is blocked by Cloudflare before they reach the server. Only the two health pages, `/readyz` and `/healthz`, stay open so the deploy check and uptime monitors can tell the site is alive. They show only whether the site is up and which version is running.

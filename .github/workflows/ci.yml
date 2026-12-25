@@ -63,7 +63,11 @@ jobs:
       - name: Tests with coverage
         run: pytest --cov-fail-under=85
       - name: Dependency vulnerabilities (pip-audit)
-        run: pip-audit --strict --require-hashes -r requirements/base.txt
+        # Ignored, one ID each, with why and until when:
+        # - CVE-2026-137940 (Pillow ImageMath integer divide/modulo crash): no fixed
+        #   release yet, and the app never uses ImageMath. Remove once Pillow ships a
+        #   fix (Dependabot will open the update); review by 2027-01-31.
+        run: pip-audit --strict --require-hashes -r requirements/base.txt --ignore-vuln CVE-2026-137940
       - uses: actions/upload-artifact@v7
         if: always()
         with:
