@@ -84,6 +84,24 @@ def test_admin_health(admin_client: APIClient) -> None:
     body = admin_client.get("/api/v1/admin/health").json()
     assert body["database"] == "ok"
     assert body["last_backup"] is None
+    # No worker has ever run in the test database.
+    assert body["worker"] == {"last_seen": None, "running": False, "oldest_waiting": None}
+
+
+@pytest.mark.django_db
+def test_admin_health_sees_a_running_worker_and_a_waiting_job(admin_client: APIClient) -> None:
+    from django.db import connection
+
+    with connection.cursor() as cur:
+        cur.execute("INSERT INTO procrastinate_workers DEFAULT VALUES")
+        cur.execute(
+            "INSERT INTO procrastinate_jobs (queue_name, task_name, args) "
+            "VALUES ('default', 'x', '{}') RETURNING id"
+        )
+    worker = admin_client.get("/api/v1/admin/health").json()["worker"]
+    assert worker["running"] is True
+    assert worker["last_seen"] is not None
+    assert worker["oldest_waiting"] is not None
 
 
 @pytest.mark.django_db

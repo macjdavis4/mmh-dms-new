@@ -99,6 +99,8 @@ export interface AdminHealth {
   database: string;
   migrations: string;
   jobs: Record<string, number>;
+  /** The background worker (invoice reading, backups, nightly checks). */
+  worker: { last_seen: string | null; running: boolean; oldest_waiting: string | null };
   last_backup: { status: string; started_at: string; finished_at: string | null } | null;
   last_paper_backup: { status: string; started_at: string; finished_at: string | null } | null;
   version: string;

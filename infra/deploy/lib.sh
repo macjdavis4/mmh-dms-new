@@ -117,3 +117,16 @@ smoke_test() {
   fi
   log "smoke tests passed"
 }
+
+# The worker container is up and hasn't restarted in the last few seconds.
+worker_running() {
+  local id status restarts first
+  sleep "${WORKER_SETTLE_SECONDS:-15}"
+  id=$(compose ps -q worker)
+  [ -n "$id" ] || return 1
+  first=$(docker inspect -f '{{.RestartCount}}' "$id")
+  sleep 5
+  status=$(docker inspect -f '{{.State.Status}}' "$id")
+  restarts=$(docker inspect -f '{{.RestartCount}}' "$id")
+  [ "$status" = running ] && [ "$restarts" = "$first" ]
+}
